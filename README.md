@@ -161,8 +161,11 @@ The repo is on GitHub, so let Vercel build from it — every push then redeploys
 
 **This deployment is live at <https://pickleball-post.vercel.app>.**
 
-If you add or change a variable later, Vercel does **not** rebuild on its own — Vite bakes them
-in at build time. Go to **Deployments → the latest one → ⋯ → Redeploy**.
+The repo is connected, so **every push to `main` deploys automatically.** No command needed.
+
+The exception is environment variables: Vite bakes them into the bundle at build time, so adding
+or changing one does **not** trigger a rebuild on its own. Go to **Deployments → the latest one
+→ ⋯ → Redeploy**, or push any commit.
 
 > **Checking it worked:** open the deployed URL. If the orange "Supabase is not configured"
 > banner is showing, the variables did not reach the build. The usual cause is adding them after
