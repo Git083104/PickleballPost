@@ -10,6 +10,37 @@ number in the CSV, so the pilot produces evidence rather than impressions.
 
 ---
 
+## What you have to provide
+
+Four values, all from one screen in the Firebase console. That is the entire list.
+
+| | |
+| --- | --- |
+| `VITE_FIREBASE_API_KEY` | from the Firebase web-app config snippet |
+| `VITE_FIREBASE_AUTH_DOMAIN` | same snippet |
+| `VITE_FIREBASE_PROJECT_ID` | same snippet |
+| `VITE_FIREBASE_APP_ID` | same snippet |
+
+Plus `VITE_FIREBASE_STORAGE_BUCKET` **only** if you want the Upload or Both transports.
+
+Step 3 below shows exactly where to find them and what each looks like.
+
+**There is no API key for the transfer analysis.** It is not an AI feature and it does not call
+any service. The camera times its own upload with `performance.now()`, the laptop times its own
+download, and the two numbers are written to a Firestore document you already own. Nothing else
+is involved.
+
+**There are no other accounts.** No auth provider, no analytics, no AI service, no TURN server,
+no media API. The Firebase values and a Vercel account are the whole dependency list, and both
+have a free tier that covers this.
+
+A note on those four values: they are **public by design**. They identify your project, they do
+not grant access to it — that is what `firestore.rules` is for. They ship inside the JavaScript
+bundle and anyone can read them out of the deployed site. That is normal for a Firebase web app
+and is not a leak.
+
+---
+
 ## Two ways clips travel
 
 ReplayPost can move clips by either route, and can run **both at once and time them**, which is
@@ -163,21 +194,39 @@ reason shown on screen.
 
 ### 6. Deploy to Vercel
 
-```bash
-npx vercel
-```
+The repo is on GitHub, so let Vercel build from it — every push then redeploys.
 
-Then add the same variables in **Vercel → your project → Settings → Environment Variables**
-(Production, Preview and Development) — including `VITE_FIREBASE_STORAGE_BUCKET` if you set up
-Storage — and redeploy:
+1. Go to <https://vercel.com/new> and sign in with GitHub.
+2. **Import** `Git083104/PickleballPost`.
+3. Vercel reads `vercel.json` and detects Vite, so leave the build settings alone:
+   framework **Vite**, build `npm run build`, output `dist`.
+4. **Before clicking Deploy**, expand **Environment Variables** and add the values from your
+   `.env.local`. Paste each name and value, leaving all three environments ticked:
 
-```bash
-npx vercel --prod
-```
+   | Name | Required |
+   | --- | --- |
+   | `VITE_FIREBASE_API_KEY` | yes |
+   | `VITE_FIREBASE_AUTH_DOMAIN` | yes |
+   | `VITE_FIREBASE_PROJECT_ID` | yes |
+   | `VITE_FIREBASE_APP_ID` | yes |
+   | `VITE_FIREBASE_STORAGE_BUCKET` | only for the Upload / Both transports |
+
+5. **Deploy.** You get an HTTPS URL like `pickleball-post.vercel.app`. That is the URL the
+   phones use.
+
+If you add or change a variable later, Vercel does **not** rebuild on its own — these are baked
+in at build time. Go to **Deployments → the latest one → ⋯ → Redeploy**.
+
+> **Checking it worked:** open the deployed URL. If the orange "Firebase is not configured"
+> banner is showing, the variables did not reach the build. The most common cause is adding them
+> after the first deploy and not redeploying.
+
+Prefer the CLI? `npx vercel` then `npx vercel --prod` does the same thing, with
+`npx vercel env add VITE_FIREBASE_API_KEY` for each variable.
 
 **HTTPS is not optional.** `getUserMedia`, Wake Lock and WebRTC all refuse to run on plain
-`http://` from a phone. The Vercel URL is HTTPS, which is why the phones must use it rather than
-your laptop's IP during a real match.
+`http://` from a phone. That is why the phones must use the Vercel URL rather than your laptop's
+IP during a real match.
 
 ---
 
