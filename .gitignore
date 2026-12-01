@@ -2,13 +2,15 @@ node_modules
 dist
 dist-ssr
 *.local
+*.log
+
+# Local secrets. The example stays tracked: it is the template, with
+# placeholders only. Keep this negation LAST — a later `.env*` would undo it.
 .env
 .env.*
+.env*
 !.env.example
-.firebaserc
-.firebase
-firebase-debug.log
-firestore-debug.log
+
+.vercel
 .gstack
 .DS_Store
-*.log

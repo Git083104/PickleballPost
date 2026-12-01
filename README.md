@@ -157,8 +157,9 @@ The repo is on GitHub, so let Vercel build from it — every push then redeploys
    | `VITE_SUPABASE_URL` |
    | `VITE_SUPABASE_ANON_KEY` |
 
-5. **Deploy.** You get an HTTPS URL like `pickleball-post.vercel.app`. That is the URL the
-   phones use.
+5. **Deploy.** You get an HTTPS URL. That is the URL the phones use.
+
+**This deployment is live at <https://pickleball-post.vercel.app>.**
 
 If you add or change a variable later, Vercel does **not** rebuild on its own — Vite bakes them
 in at build time. Go to **Deployments → the latest one → ⋯ → Redeploy**.
