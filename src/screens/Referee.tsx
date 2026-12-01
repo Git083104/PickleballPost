@@ -19,6 +19,7 @@ import {
 import { getClipsForChallenge, putClip } from '../lib/clipStore';
 import { supabaseConfigured, storageConfigured } from '../lib/supabaseConfig';
 import { RefereeHub, type IncomingClip } from '../lib/peer';
+import { closeSignalingChannel } from '../lib/signaling';
 import { deleteClipObject, downloadClip, purgeSessionObjects } from '../lib/storageTransport';
 import { STORAGE } from '../config';
 import { TransferAnalysis } from '../components/TransferAnalysis';
@@ -226,6 +227,7 @@ export function RefereeScreen() {
     return () => {
       hub.destroy();
       hubRef.current = null;
+      closeSignalingChannel(code);
     };
   }, [acceptClip, code]);
 

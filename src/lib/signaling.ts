@@ -1,5 +1,4 @@
-import type { RealtimeChannel } from '@supabase/supabase-js';
-import { requireSupabase } from './supabase';
+import { acquireChannel, channelFor, isSubscribed } from './channelPool';
 
 /**
  * WebRTC SIGNALLING OVER REALTIME BROADCAST
@@ -41,38 +40,62 @@ interface Envelope {
  * holding one costs nothing, and ref-counting it would mean a `send` with no
  * active listener could tear down the channel it just sent on.
  */
-const channels = new Map<string, RealtimeChannel>();
+const topicFor = (code: string) => `signal:${code}`;
 
-function channelFor(code: string): RealtimeChannel {
-  const existing = channels.get(code);
-  if (existing) return existing;
-  const channel = requireSupabase().channel(`signal:${code}`, {
-    config: { broadcast: { self: false } },
-  });
-  channel.subscribe();
-  channels.set(code, channel);
-  return channel;
+/** Handlers registered before the channel exists, attached on creation. */
+type Binding = { event: string; fn: (msg: { payload: Envelope }) => void };
+const bindings = new Map<string, Binding[]>();
+
+function ensure(code: string): void {
+  if (held.has(code)) return;
+  const topic = topicFor(code);
+  const queued = bindings.get(code) ?? [];
+  const { release } = acquireChannel(
+    topic,
+    { config: { broadcast: { self: false } } },
+    (channel) => {
+      for (const b of queued) channel.on('broadcast', { event: b.event }, b.fn);
+    },
+  );
+  held.set(code, release);
 }
 
-/** Called by the screens on unmount so a long-lived tab does not accumulate. */
+/** One long-lived claim per session, released by `closeSignalingChannel`. */
+const held = new Map<string, () => void>();
+
 export function closeSignalingChannel(code: string): void {
-  const channel = channels.get(code);
-  if (!channel) return;
-  channels.delete(code);
-  void requireSupabase().removeChannel(channel);
+  held.get(code)?.();
+  held.delete(code);
+  bindings.delete(code);
 }
 
+/**
+ * Broadcasting before the channel has finished joining makes supabase-js fall
+ * back to a REST POST — it works, but it is slower, noisy in the console, and
+ * deprecated. Waiting for the join keeps signalling on the socket.
+ */
 async function send(code: string, event: string, body: Envelope): Promise<void> {
-  await channelFor(code).send({ type: 'broadcast', event, payload: body });
+  ensure(code);
+  const topic = topicFor(code);
+  for (let i = 0; i < 40 && !isSubscribed(topic); i++) {
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  const channel = channelFor(topic);
+  if (!channel) return;
+  await channel.send({ type: 'broadcast', event, payload: body });
 }
 
 /**
  * Listens on the session channel, filtered to one camera.
  *
- * Supabase has no way to detach a single broadcast binding, so the returned
- * disposer flips a flag the handler checks. Without it, a reconnect would stack
- * a second handler on the same channel and every message would be processed
- * twice.
+ * Broadcast handlers dispatch client-side, so binding after `subscribe()` does
+ * work — unlike `postgres_changes`, whose filters the server needs up front.
+ * Bindings are still queued when the channel does not exist yet, so creation
+ * order never matters.
+ *
+ * There is no way to detach a single broadcast binding, so the disposer flips a
+ * flag the handler checks. Without it a reconnect would stack a second handler
+ * and process every message twice.
  */
 function listen(
   code: string,
@@ -81,10 +104,19 @@ function listen(
   handler: (body: Envelope) => void,
 ): () => void {
   let disposed = false;
-  channelFor(code).on('broadcast', { event }, ({ payload }: { payload: Envelope }) => {
+  const fn = ({ payload }: { payload: Envelope }) => {
     if (disposed || !payload || payload.cameraId !== cameraId) return;
     handler(payload);
-  });
+  };
+
+  const existing = channelFor(topicFor(code));
+  if (existing) {
+    existing.on('broadcast', { event }, fn);
+  } else {
+    bindings.set(code, [...(bindings.get(code) ?? []), { event, fn }]);
+  }
+  ensure(code);
+
   return () => {
     disposed = true;
   };

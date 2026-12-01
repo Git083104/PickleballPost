@@ -133,7 +133,8 @@ export function CameraScreen() {
         transportRef.current = mode;
         setTransport(mode);
       });
-    } catch {
+    } catch (err) {
+      setFatal(err instanceof Error ? err.message : 'Could not read the session.');
       return;
     }
   }, [code]);
@@ -142,15 +143,23 @@ export function CameraScreen() {
   useEffect(() => {
     if (!supabaseConfigured || !isValidCode(code)) return;
     try {
-      return subscribeCameras(code, (cams) => {
-        // Presence membership is liveness: anyone in this list is on the court.
-        setTaken(
-          new Set(
-            cams.filter((c) => c.id !== cameraId && c.position).map((c) => c.position as string),
-          ),
-        );
-      });
-    } catch {
+      // The camera's own id is the presence key for this tab's channel — see
+      // subscribeCameras. Watching the roster happens before joining it.
+      return subscribeCameras(
+        code,
+        (cams) => {
+          // Presence membership is liveness: anyone listed is on the court.
+          setTaken(
+            new Set(
+              cams.filter((c) => c.id !== cameraId && c.position).map((c) => c.position as string),
+            ),
+          );
+        },
+        (err) => setFatal(`Roster subscription failed: ${err.message}`),
+        cameraId,
+      );
+    } catch (err) {
+      setFatal(err instanceof Error ? err.message : 'Could not watch the camera roster.');
       return;
     }
   }, [cameraId, code]);
@@ -485,7 +494,8 @@ export function CameraScreen() {
           void handleCollect(ch.id);
         }
       });
-    } catch {
+    } catch (err) {
+      setFatal(err instanceof Error ? err.message : 'Could not watch for challenges.');
       return;
     }
   }, [code, handleCollect, started]);

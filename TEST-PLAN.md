@@ -22,6 +22,17 @@ few minutes.
 
 Do this the day before, not at the venue.
 
+### 0b. Run the live backend check (2 min)
+
+With `npm run dev` running, open <http://localhost:5173/livetest.html>. It exercises your actual
+Supabase project: RLS writes, Presence, the Broadcast signalling handshake, `postgres_changes`
+delivery, and a Storage upload/download/delete round trip. It cleans up after itself.
+
+**Pass:** `LIVETEST_RESULT: ALL PASS`.
+
+> This is the fastest way to tell a backend problem from a court problem. If it fails here, no
+> amount of fiddling with phones at the venue will help.
+
 ### 1. Deployed URL loads on every device (3 min)
 
 Open the Vercel HTTPS URL on the laptop and both phones. All three should show the ReplayPost

@@ -35,6 +35,12 @@ if (supabaseConfigured) {
   }
 }
 
+// Dev-only handle for debugging Realtime from the console. Stripped from
+// production builds by the import.meta.env.DEV guard.
+if (import.meta.env.DEV && client) {
+  (window as unknown as Record<string, unknown>).__supabase = client;
+}
+
 export const supabaseInitError = initError;
 
 /** Supabase handle, or null when running without a backend. */

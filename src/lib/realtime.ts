@@ -1,4 +1,5 @@
-import type { RealtimeChannel, RealtimePostgresChangesPayload } from '@supabase/supabase-js';
+import type { RealtimePostgresChangesPayload } from '@supabase/supabase-js';
+import { acquireChannel } from './channelPool';
 import { requireSupabase } from './supabase';
 
 /**
@@ -73,34 +74,37 @@ export function subscribeTable<Row extends Record<string, unknown>, T>(
     rows.set(opts.key(row), row);
   };
 
-  const channel: RealtimeChannel = supabase
-    .channel(`table:${opts.table}:${opts.filterValue}:${Math.random().toString(36).slice(2, 8)}`)
-    .on(
-      'postgres_changes',
-      {
-        event: '*',
-        schema: 'public',
-        table: opts.table,
-        filter: `${opts.filterColumn}=eq.${opts.filterValue}`,
-      },
-      (payload) => {
-        const typed = payload as RealtimePostgresChangesPayload<Row>;
-        if (!primed) {
-          buffered.push(typed);
-          return;
-        }
-        apply(typed);
-        emit();
-      },
-    )
-    .subscribe((status, err) => {
+  const { release } = acquireChannel(
+    `table:${opts.table}:${opts.filterColumn}:${opts.filterValue}`,
+    { config: {} },
+    (channel) => {
+      channel.on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: opts.table,
+          filter: `${opts.filterColumn}=eq.${opts.filterValue}`,
+        },
+        (payload) => {
+          const typed = payload as RealtimePostgresChangesPayload<Row>;
+          if (closed) return;
+          if (!primed) {
+            buffered.push(typed);
+            return;
+          }
+          apply(typed);
+          emit();
+        },
+      );
+    },
+    (status, err) => {
       if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
         opts.onError?.(
-          err instanceof Error
-            ? err
-            : new Error(
-                `Realtime subscription to "${opts.table}" ${status}. Is the table in the supabase_realtime publication? See supabase/migrations.`,
-              ),
+          err ??
+            new Error(
+              `Realtime subscription to "${opts.table}" ${status}. Is the table in the supabase_realtime publication? See supabase/migrations.`,
+            ),
         );
       }
       if (status !== 'SUBSCRIBED' || primed || closed) return;
@@ -124,11 +128,12 @@ export function subscribeTable<Row extends Record<string, unknown>, T>(
         primed = true;
         emit();
       })();
-    });
+    },
+  );
 
   return () => {
     closed = true;
-    void supabase.removeChannel(channel);
+    release();
   };
 }
 
@@ -158,28 +163,32 @@ export function subscribeRow<Row extends Record<string, unknown>, T>(opts: {
     opts.onChange(opts.map(payload.new as Row));
   };
 
-  const channel = supabase
-    .channel(`row:${opts.table}:${opts.keyValue}:${Math.random().toString(36).slice(2, 8)}`)
-    .on(
-      'postgres_changes',
-      {
-        event: '*',
-        schema: 'public',
-        table: opts.table,
-        filter: `${opts.keyColumn}=eq.${opts.keyValue}`,
-      },
-      (payload) => {
-        const typed = payload as RealtimePostgresChangesPayload<Row>;
-        if (!primed) {
-          buffered.push(typed);
-          return;
-        }
-        handle(typed);
-      },
-    )
-    .subscribe((status, err) => {
+  const { release } = acquireChannel(
+    `row:${opts.table}:${opts.keyColumn}:${opts.keyValue}`,
+    { config: {} },
+    (channel) => {
+      channel.on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: opts.table,
+          filter: `${opts.keyColumn}=eq.${opts.keyValue}`,
+        },
+        (payload) => {
+          const typed = payload as RealtimePostgresChangesPayload<Row>;
+          if (closed) return;
+          if (!primed) {
+            buffered.push(typed);
+            return;
+          }
+          handle(typed);
+        },
+      );
+    },
+    (status, err) => {
       if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
-        opts.onError?.(err instanceof Error ? err : new Error(`Realtime ${status}`));
+        opts.onError?.(err ?? new Error(`Realtime ${status}`));
       }
       if (status !== 'SUBSCRIBED' || primed || closed) return;
 
@@ -206,10 +215,11 @@ export function subscribeRow<Row extends Record<string, unknown>, T>(opts: {
           if (!closed) opts.onError?.(err instanceof Error ? err : new Error(String(err)));
         }
       })();
-    });
+    },
+  );
 
   return () => {
     closed = true;
-    void supabase.removeChannel(channel);
+    release();
   };
 }

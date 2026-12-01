@@ -339,10 +339,20 @@ included in the production build.
 
 `TEST-PLAN.md` has the 10-step on-court check for 2 phones and 1 laptop.
 
-The harness runs the real `CameraLink` and `RefereeHub` against an in-memory `SignalingPort`, so
-it covers the peer layer without a Supabase project. What it does **not** cover is Realtime
-itself — Presence, Broadcast signalling and the table subscriptions need a live project, which
-is what step 2 of the test plan is for.
+That harness runs the real `CameraLink` and `RefereeHub` against an in-memory `SignalingPort`,
+so it covers the peer layer without a project at all.
+
+The other half — Realtime, RLS and Storage against your actual project — is
+<http://localhost:5173/livetest.html>. It creates a throwaway session, checks that anon can
+write under the RLS policies, that Presence propagates, that the full Broadcast signalling
+handshake completes, that `postgres_changes` delivers, and that a clip can be uploaded, signed,
+downloaded intact and deleted. It cleans up after itself, and prints the measured latency of
+each leg.
+
+Run it once after setup. If `postgres_changes` fails there, the tables are not in the
+`supabase_realtime` publication and nothing in a live session will update.
+
+Both harnesses are dev-only and excluded from the production build.
 
 ---
 
@@ -357,6 +367,11 @@ is what step 2 of the test plan is for.
   see setup step 5.
 - **Session codes are enumerable** by anyone holding your project URL and anon key. See the
   security section.
+- **The Upload transport is bandwidth-bound.** Measured from one home connection, 256 KB took
+  about 0.7s up and 0.8s down — extrapolating, a full 7 MB clip is well over the 15-second
+  target on that link. Direct over a LAN is far faster. If you must use Upload, drop
+  `VIDEO_BITS_PER_SECOND` in `src/config.ts`; run `both` mode for a few challenges and let the
+  analysis panel tell you rather than guessing.
 - **Sync is good, not forensic.** Clock sync lands within a few milliseconds, but `MediaRecorder`
   timestamps are approximate. Expect to use the nudge. This is not a line-calling system; it is a
   replay system for a human to decide with.

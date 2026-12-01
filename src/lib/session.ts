@@ -1,5 +1,6 @@
 import type { RealtimeChannel } from '@supabase/supabase-js';
 import type { CameraDoc, CameraStatus, SessionDoc, TransportMode } from '../types';
+import { acquireChannel } from './channelPool';
 import { subscribeRow } from './realtime';
 import { requireSupabase } from './supabase';
 
@@ -93,7 +94,18 @@ export async function getSession(code: string): Promise<SessionDoc | null> {
   const { data, error } = await supabase.rpc('get_session', { p_code: code });
   if (error) throw new Error(error.message);
   const row = (Array.isArray(data) ? data[0] : data) as SessionRow | null;
-  return row ? toSession(row) : null;
+  // No match yields a row of NULLs, not an absent row — see `nullRow` below.
+  return nullRow(row) ? null : toSession(row!);
+}
+
+/**
+ * `get_session` returns `public.sessions`, and a composite-returning function
+ * yields a row of NULLs when nothing matches. PostgREST renders that as
+ * `{"code": null, ...}`, which is a truthy object. Treating it as a hit would
+ * let a camera "join" a session that does not exist.
+ */
+function nullRow(row: SessionRow | null): boolean {
+  return !row || row.code === null || row.code === undefined;
 }
 
 export function subscribeSession(
@@ -112,7 +124,8 @@ export function subscribeSession(
       const supabase = requireSupabase();
       const { data, error } = await supabase.rpc('get_session', { p_code: code });
       if (error) throw new Error(error.message);
-      return (Array.isArray(data) ? data[0] : data) as SessionRow | null;
+      const row = (Array.isArray(data) ? data[0] : data) as SessionRow | null;
+      return nullRow(row) ? null : row;
     },
   });
 }
@@ -168,20 +181,20 @@ export function joinRoster(
   update: (patch: Partial<CameraPresence>) => void;
   leave: () => void;
 } {
-  const supabase = requireSupabase();
   let state: CameraPresence = { ...initial };
   let tracking = false;
 
-  const channel = supabase.channel(sessionChannelName(code), {
-    config: { presence: { key: cameraId } },
-  });
-
-  channel.subscribe((status) => {
-    if (status === 'SUBSCRIBED' && !tracking) {
-      tracking = true;
-      void channel.track(state);
-    }
-  });
+  const { channel, release } = acquireChannel(
+    sessionChannelName(code),
+    { config: { presence: { key: cameraId } } },
+    () => undefined,
+    (status) => {
+      if (status === 'SUBSCRIBED' && !tracking) {
+        tracking = true;
+        void channel.track(state);
+      }
+    },
+  );
 
   return {
     channel,
@@ -191,7 +204,8 @@ export function joinRoster(
     },
     leave: () => {
       tracking = false;
-      void channel.untrack().finally(() => void supabase.removeChannel(channel));
+      void channel.untrack();
+      release();
     },
   };
 }
@@ -206,13 +220,27 @@ export function subscribeCameras(
   code: string,
   onChange: (cameras: CameraDoc[]) => void,
   onError?: (err: Error) => void,
+  /**
+   * Presence key for this tab's channel. A camera MUST pass its own id: the key
+   * is fixed when the channel is created, and the camera screen watches the
+   * roster (to grey out taken positions) before it joins it, so the watcher is
+   * usually what creates the channel.
+   */
+  presenceKey?: string,
 ): () => void {
-  const supabase = requireSupabase();
-  const channel = supabase.channel(sessionChannelName(code), {
-    config: { presence: { key: `ref-${Math.random().toString(36).slice(2, 8)}` } },
-  });
+  const key = presenceKey ?? `ref-${Math.random().toString(36).slice(2, 8)}`;
+
+  /**
+   * Assigned only after `acquireChannel` returns, but the presence handlers it
+   * binds — and the subscribe callback — can fire first. Guarding on null
+   * rather than assuming assignment: the previous version threw a TypeError
+   * here, which the caller's try/catch swallowed, and the symptom was an
+   * empty roster with a completely clean console.
+   */
+  let channel: RealtimeChannel | null = null;
 
   const emit = () => {
+    if (!channel) return;
     const state = channel.presenceState<CameraPresence & { presence_ref: string }>();
     const cameras: CameraDoc[] = [];
     for (const [key, entries] of Object.entries(state)) {
@@ -239,24 +267,30 @@ export function subscribeCameras(
     onChange(cameras);
   };
 
-  channel
-    .on('presence', { event: 'sync' }, emit)
-    .on('presence', { event: 'join' }, emit)
-    .on('presence', { event: 'leave' }, emit)
-    .subscribe((status, err) => {
+  const acquired = acquireChannel(
+    sessionChannelName(code),
+    { config: { presence: { key } } },
+    (ch) => {
+      ch.on('presence', { event: 'sync' }, emit)
+        .on('presence', { event: 'join' }, emit)
+        .on('presence', { event: 'leave' }, emit);
+    },
+    (status, err) => {
       if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
-        onError?.(err instanceof Error ? err : new Error(`Roster channel ${status}`));
+        onError?.(err ?? new Error(`Roster channel ${status}`));
       }
-      if (status === 'SUBSCRIBED') {
-        // Announce the referee so cameras know to (re-)offer. See signaling.ts.
-        void channel.track({ role: 'referee' });
-        emit();
-      }
-    });
+      // Deliberately does NOT track: this is a read-only view of the roster.
+      // The referee has no business appearing in the list of cameras, and a
+      // camera announces itself through joinRoster instead.
+      if (status === 'SUBSCRIBED') emit();
+    },
+  );
+  channel = acquired.channel;
+  // The pool replays SUBSCRIBED to late acquirers, so a channel that was
+  // already live still produces a first emit.
+  emit();
 
-  return () => {
-    void supabase.removeChannel(channel);
-  };
+  return () => acquired.release();
 }
 
 /**
