@@ -4,7 +4,7 @@ import { Spinner } from './components/ui';
 import { HomeScreen } from './screens/Home';
 
 /**
- * Routes are code-split so the landing page does not carry the Firebase SDK or
+ * Routes are code-split so the landing page does not carry the Supabase client or
  * the replay engine. At a tournament several devices load this at once over one
  * access point, and the home screen is the only thing all of them need.
  *

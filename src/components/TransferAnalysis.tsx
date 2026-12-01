@@ -96,7 +96,7 @@ export function TransferAnalysis({
     {
       id: 'storage',
       label: 'Upload',
-      hint: 'Via Cloud Storage. Survives client isolation.',
+      hint: 'Via Supabase Storage. Survives client isolation.',
       needsStorage: true,
     },
     {
@@ -137,7 +137,7 @@ export function TransferAnalysis({
                   pressed={transport === m.id}
                   disabled={disabled}
                   onClick={() => onTransport(m.id)}
-                  title={disabled ? 'Cloud Storage is not configured' : m.hint}
+                  title={disabled ? 'Storage is switched off for this build' : m.hint}
                 >
                   {m.label}
                 </Button>
@@ -149,8 +149,9 @@ export function TransferAnalysis({
           </p>
           {!storageAvailable && (
             <p className="mt-1 text-xs text-amber-signal">
-              Add <code>VITE_FIREBASE_STORAGE_BUCKET</code> and enable Storage in the Firebase
-              console to unlock the upload routes. Needs the Blaze plan.
+              The upload routes are switched off by <code>VITE_SUPABASE_STORAGE=false</code>.
+              Remove it to enable them — Supabase Storage is on the free tier, so there is
+              nothing to pay for.
             </p>
           )}
         </div>

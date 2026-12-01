@@ -9,7 +9,7 @@ import type { ClipMeta } from '../types';
  *  - referee: keeps every received clip so reloading the browser mid-match
  *    recovers the replay instead of losing it.
  *
- * Clip bytes never go to Firestore, so this is the only durable copy.
+ * Clip bytes are never stored in the database, so this is the only durable copy.
  */
 
 const DB_NAME = 'replaypost';

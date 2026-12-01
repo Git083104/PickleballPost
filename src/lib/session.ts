@@ -1,23 +1,20 @@
-import {
-  collection,
-  deleteDoc,
-  doc,
-  getDoc,
-  onSnapshot,
-  serverTimestamp,
-  setDoc,
-  updateDoc,
-} from 'firebase/firestore';
-import { PRESENCE, type PositionId } from '../config';
+import type { RealtimeChannel } from '@supabase/supabase-js';
 import type { CameraDoc, CameraStatus, SessionDoc, TransportMode } from '../types';
-import { requireDb } from './firebase';
+import { subscribeRow } from './realtime';
+import { requireSupabase } from './supabase';
 
 /**
- * Session + camera roster in Firestore.
+ * Sessions, and the camera roster.
  *
  * There is no auth: knowing the 4-character code is the whole entry condition,
  * which is the right trade for a 90-minute tournament pilot and is spelled out
- * in the README and the security rules.
+ * in the README and the RLS policies.
+ *
+ * THE ROSTER IS NOT A TABLE. It lives in Realtime Presence, so a phone that
+ * walks out of range or locks its screen simply leaves the channel and vanishes
+ * from the referee's list. That replaces a heartbeat write every three seconds
+ * per camera plus a staleness timer on the referee — less code, far fewer
+ * writes, and the disconnect detection is the transport's job rather than ours.
  */
 
 /**
@@ -45,45 +42,58 @@ export function isValidCode(code: string): boolean {
   return /^[0-9A-Z]{4}$/.test(code);
 }
 
-const sessionRef = (code: string) => doc(requireDb(), 'sessions', code);
-const camerasRef = (code: string) => collection(requireDb(), 'sessions', code, 'cameras');
-export const cameraRef = (code: string, cameraId: string) =>
-  doc(requireDb(), 'sessions', code, 'cameras', cameraId);
+interface SessionRow {
+  [key: string]: unknown;
+  code: string;
+  court_number: string;
+  created_at: string;
+  active: boolean;
+  transport: TransportMode;
+}
+
+function toSession(row: SessionRow): SessionDoc {
+  return {
+    code: row.code,
+    courtNumber: row.court_number ?? '',
+    createdAt: new Date(row.created_at).getTime(),
+    active: row.active ?? true,
+    transport: row.transport ?? 'peer',
+  };
+}
 
 /** Creates a session, retrying on the (unlikely) code collision. */
 export async function createSession(
   courtNumber: string,
   transport: TransportMode = 'peer',
 ): Promise<string> {
+  const supabase = requireSupabase();
   for (let attempt = 0; attempt < 8; attempt++) {
     const code = generateCode();
-    const ref = sessionRef(code);
-    const existing = await getDoc(ref);
-    if (existing.exists()) continue;
-    await setDoc(ref, {
-      code,
-      courtNumber,
-      createdAt: Date.now(),
-      createdAtServer: serverTimestamp(),
-      active: true,
-      transport,
-    });
-    return code;
+    const { error } = await supabase
+      .from('sessions')
+      .insert({ code, court_number: courtNumber, active: true, transport });
+
+    if (!error) return code;
+    // 23505 = unique_violation: that code is taken, try another.
+    if (error.code !== '23505') {
+      throw new Error(
+        `Could not create the session: ${error.message}. If this mentions a policy or a missing relation, the schema in supabase/migrations has not been run yet.`,
+      );
+    }
   }
   throw new Error('Could not allocate a session code. Try again.');
 }
 
+/**
+ * Looked up through an RPC rather than a select, so that finding a session
+ * requires knowing its code.
+ */
 export async function getSession(code: string): Promise<SessionDoc | null> {
-  const snap = await getDoc(sessionRef(code));
-  if (!snap.exists()) return null;
-  const d = snap.data();
-  return {
-    code,
-    courtNumber: String(d.courtNumber ?? ''),
-    createdAt: Number(d.createdAt ?? Date.now()),
-    active: Boolean(d.active ?? true),
-    transport: (d.transport as TransportMode) ?? 'peer',
-  };
+  const supabase = requireSupabase();
+  const { data, error } = await supabase.rpc('get_session', { p_code: code });
+  if (error) throw new Error(error.message);
+  const row = (Array.isArray(data) ? data[0] : data) as SessionRow | null;
+  return row ? toSession(row) : null;
 }
 
 export function subscribeSession(
@@ -91,121 +101,172 @@ export function subscribeSession(
   onChange: (session: SessionDoc | null) => void,
   onError?: (err: Error) => void,
 ): () => void {
-  return onSnapshot(
-    sessionRef(code),
-    (snap) => {
-      if (!snap.exists()) {
-        onChange(null);
-        return;
-      }
-      const d = snap.data();
-      onChange({
-        code,
-        courtNumber: String(d.courtNumber ?? ''),
-        createdAt: Number(d.createdAt ?? Date.now()),
-        active: Boolean(d.active ?? true),
-        transport: (d.transport as TransportMode) ?? 'peer',
-      });
+  return subscribeRow<SessionRow, SessionDoc>({
+    table: 'sessions',
+    keyColumn: 'code',
+    keyValue: code,
+    map: toSession,
+    onChange,
+    onError,
+    fetch: async () => {
+      const supabase = requireSupabase();
+      const { data, error } = await supabase.rpc('get_session', { p_code: code });
+      if (error) throw new Error(error.message);
+      return (Array.isArray(data) ? data[0] : data) as SessionRow | null;
     },
-    (err) => onError?.(err),
-  );
+  });
 }
 
 export async function setCourtNumber(code: string, courtNumber: string): Promise<void> {
-  await updateDoc(sessionRef(code), { courtNumber });
+  const { error } = await requireSupabase()
+    .from('sessions')
+    .update({ court_number: courtNumber })
+    .eq('code', code);
+  if (error) throw new Error(error.message);
 }
 
 export async function setTransport(code: string, transport: TransportMode): Promise<void> {
-  await updateDoc(sessionRef(code), { transport });
+  const { error } = await requireSupabase()
+    .from('sessions')
+    .update({ transport })
+    .eq('code', code);
+  if (error) throw new Error(error.message);
 }
 
 export async function closeSession(code: string): Promise<void> {
-  await updateDoc(sessionRef(code), { active: false });
+  const { error } = await requireSupabase()
+    .from('sessions')
+    .update({ active: false })
+    .eq('code', code);
+  if (error) throw new Error(error.message);
 }
 
 export function newCameraId(): string {
   return `cam-${generateCode(6).toLowerCase()}`;
 }
 
-export async function joinAsCamera(
+/* ------------------------------------------------------------- the roster -- */
+
+/** Shared Presence + Broadcast channel for one session. */
+export const sessionChannelName = (code: string) => `session:${code}`;
+
+export type CameraPresence = Omit<CameraDoc, 'lastHeartbeat'>;
+
+/**
+ * Joins the session channel and publishes this camera's state into Presence.
+ *
+ * The returned `update` merges a patch and re-tracks it; Presence replaces the
+ * whole payload per client, so the current state is kept here rather than being
+ * read back from the server.
+ */
+export function joinRoster(
   code: string,
   cameraId: string,
-  position: PositionId,
-): Promise<void> {
-  await setDoc(
-    cameraRef(code, cameraId),
-    {
-      id: cameraId,
-      position,
-      status: 'joining' satisfies CameraStatus,
-      lastHeartbeat: Date.now(),
-      joinedAt: Date.now(),
-      userAgent: navigator.userAgent.slice(0, 180),
-      mimeType: null,
-      batteryPct: null,
-      charging: null,
-      clockOffsetMs: null,
-      rtcState: 'unknown',
-      resolution: null,
-      frameRate: null,
-      lastError: null,
-    },
-    { merge: true },
-  );
-}
+  initial: CameraPresence,
+): {
+  channel: RealtimeChannel;
+  update: (patch: Partial<CameraPresence>) => void;
+  leave: () => void;
+} {
+  const supabase = requireSupabase();
+  let state: CameraPresence = { ...initial };
+  let tracking = false;
 
-export async function updateCamera(
-  code: string,
-  cameraId: string,
-  patch: Partial<Omit<CameraDoc, 'id'>> & { lastHeartbeat?: number },
-): Promise<void> {
-  await updateDoc(cameraRef(code, cameraId), { ...patch });
-}
+  const channel = supabase.channel(sessionChannelName(code), {
+    config: { presence: { key: cameraId } },
+  });
 
-export async function leaveCamera(code: string, cameraId: string): Promise<void> {
-  await deleteDoc(cameraRef(code, cameraId)).catch(() => undefined);
-}
+  channel.subscribe((status) => {
+    if (status === 'SUBSCRIBED' && !tracking) {
+      tracking = true;
+      void channel.track(state);
+    }
+  });
 
-function toCameraDoc(id: string, d: Record<string, unknown>): CameraDoc {
   return {
-    id,
-    position: (d.position as PositionId | null) ?? null,
-    status: (d.status as CameraStatus) ?? 'joining',
-    lastHeartbeat: Number(d.lastHeartbeat ?? 0),
-    mimeType: (d.mimeType as string | null) ?? null,
-    batteryPct: d.batteryPct === null || d.batteryPct === undefined ? null : Number(d.batteryPct),
-    charging: d.charging === null || d.charging === undefined ? null : Boolean(d.charging),
-    clockOffsetMs:
-      d.clockOffsetMs === null || d.clockOffsetMs === undefined ? null : Number(d.clockOffsetMs),
-    rtcState: (d.rtcState as CameraDoc['rtcState']) ?? 'unknown',
-    resolution: (d.resolution as string | null) ?? null,
-    frameRate: d.frameRate === null || d.frameRate === undefined ? null : Number(d.frameRate),
-    userAgent: (d.userAgent as string | null) ?? null,
-    lastError: (d.lastError as string | null) ?? null,
+    channel,
+    update: (patch) => {
+      state = { ...state, ...patch };
+      if (tracking) void channel.track(state);
+    },
+    leave: () => {
+      tracking = false;
+      void channel.untrack().finally(() => void supabase.removeChannel(channel));
+    },
   };
 }
 
+/**
+ * Referee side: watch who is on the court right now.
+ *
+ * Presence gives the full roster on join (the `sync` event) and then every
+ * join/leave, so there is no initial-fetch race and nothing to time out.
+ */
 export function subscribeCameras(
   code: string,
   onChange: (cameras: CameraDoc[]) => void,
   onError?: (err: Error) => void,
 ): () => void {
-  return onSnapshot(
-    camerasRef(code),
-    (snap) => onChange(snap.docs.map((d) => toCameraDoc(d.id, d.data()))),
-    (err) => onError?.(err),
-  );
+  const supabase = requireSupabase();
+  const channel = supabase.channel(sessionChannelName(code), {
+    config: { presence: { key: `ref-${Math.random().toString(36).slice(2, 8)}` } },
+  });
+
+  const emit = () => {
+    const state = channel.presenceState<CameraPresence & { presence_ref: string }>();
+    const cameras: CameraDoc[] = [];
+    for (const [key, entries] of Object.entries(state)) {
+      const latest = entries[entries.length - 1];
+      if (!latest || !key.startsWith('cam-')) continue;
+      cameras.push({
+        id: key,
+        position: latest.position ?? null,
+        status: (latest.status as CameraStatus) ?? 'joining',
+        // Presence membership IS the liveness signal, so this is only here to
+        // satisfy the shared shape; nothing reads it as a staleness check.
+        lastHeartbeat: Date.now(),
+        mimeType: latest.mimeType ?? null,
+        batteryPct: latest.batteryPct ?? null,
+        charging: latest.charging ?? null,
+        clockOffsetMs: latest.clockOffsetMs ?? null,
+        rtcState: latest.rtcState ?? 'unknown',
+        resolution: latest.resolution ?? null,
+        frameRate: latest.frameRate ?? null,
+        userAgent: latest.userAgent ?? null,
+        lastError: latest.lastError ?? null,
+      });
+    }
+    onChange(cameras);
+  };
+
+  channel
+    .on('presence', { event: 'sync' }, emit)
+    .on('presence', { event: 'join' }, emit)
+    .on('presence', { event: 'leave' }, emit)
+    .subscribe((status, err) => {
+      if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+        onError?.(err instanceof Error ? err : new Error(`Roster channel ${status}`));
+      }
+      if (status === 'SUBSCRIBED') {
+        // Announce the referee so cameras know to (re-)offer. See signaling.ts.
+        void channel.track({ role: 'referee' });
+        emit();
+      }
+    });
+
+  return () => {
+    void supabase.removeChannel(channel);
+  };
 }
 
 /**
- * A camera is only "live" if it has written a heartbeat recently. Without this
- * a phone that walked out of range would sit in the roster looking healthy.
+ * Presence membership is the liveness signal: if a camera is in the list it is
+ * connected. These remain so callers keep a single shape across both backends.
  */
-export function isStale(camera: CameraDoc, now = Date.now()): boolean {
-  return now - camera.lastHeartbeat > PRESENCE.staleMs;
+export function isStale(): boolean {
+  return false;
 }
 
-export function effectiveStatus(camera: CameraDoc, now = Date.now()): CameraStatus {
-  if (isStale(camera, now)) return 'disconnected';
+export function effectiveStatus(camera: CameraDoc): CameraStatus {
   return camera.status;
 }

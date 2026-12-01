@@ -1,4 +1,4 @@
-import { PRESENCE, positionLabel } from '../config';
+import { positionLabel } from '../config';
 import { effectiveStatus } from '../lib/session';
 import type { CameraDoc } from '../types';
 import { StatusLight } from './StatusLight';
@@ -9,9 +9,12 @@ import { Button, Panel } from './ui';
  * phones alive, recording, and actually reachable by a direct link?
  *
  * "In roster" and "link open" are different things and are shown separately on
- * purpose: a phone can be heartbeating happily through Firestore while the
+ * purpose: a phone can be present on the Realtime channel while the
  * peer-to-peer path is blocked by the venue's access point, which is the one
  * failure that stops clips arriving.
+ *
+ * Presence membership is the liveness signal, so a camera listed here is on the
+ * court right now — there is no heartbeat to go stale.
  */
 export function CameraRoster({
   cameras,
@@ -26,18 +29,16 @@ export function CameraRoster({
   isLinkOpen: (cameraId: string) => boolean;
   code: string;
 }) {
-  const now = Date.now();
   const joinUrl = `${window.location.origin}${window.location.pathname}#/camera/${code}`;
 
   return (
-    <Panel
-      title={`Cameras (${cameras.filter((c) => effectiveStatus(c, now) !== 'disconnected').length}/${cameras.length})`}
-    >
+    <Panel title={`Cameras (${cameras.length})`}>
       {cameras.length === 0 ? (
         <div className="flex flex-col gap-3 p-4">
           <p className="text-sm text-ink-400">
             No cameras yet. On each phone, open ReplayPost, tap <strong>Join as Camera</strong> and
-            enter <strong className="tracking-widest text-lime-signal">{code}</strong>.
+            enter <strong className="tracking-widest text-lime-signal">{code}</strong>. A phone
+            that locks its screen or leaves Wi-Fi drops off this list on its own.
           </p>
           <code className="block overflow-x-auto rounded-lg bg-ink-800 px-3 py-2 text-xs text-ink-400">
             {joinUrl}
@@ -46,9 +47,8 @@ export function CameraRoster({
       ) : (
         <ul className="divide-y divide-ink-700/70">
           {cameras.map((cam) => {
-            const status = effectiveStatus(cam, now);
+            const status = effectiveStatus(cam);
             const linkOpen = isLinkOpen(cam.id);
-            const stale = now - cam.lastHeartbeat;
             return (
               <li key={cam.id} className="flex flex-col gap-2 p-3">
                 <div className="flex items-center justify-between gap-2">
@@ -96,13 +96,6 @@ export function CameraRoster({
                   <p className="text-xs text-lime-signal">{probeResults[cam.id]}</p>
                 )}
                 {cam.lastError && <p className="text-xs text-red-signal">{cam.lastError}</p>}
-                {status === 'disconnected' && (
-                  <p className="text-xs text-red-signal">
-                    No heartbeat for {(stale / 1000).toFixed(0)}s (stale after{' '}
-                    {PRESENCE.staleMs / 1000}s). Check the phone's screen is on and it is still on
-                    this Wi-Fi.
-                  </p>
-                )}
               </li>
             );
           })}

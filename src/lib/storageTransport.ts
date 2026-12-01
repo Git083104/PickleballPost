@@ -1,31 +1,27 @@
-import {
-  deleteObject,
-  getDownloadURL,
-  listAll,
-  ref,
-  uploadBytesResumable,
-} from 'firebase/storage';
 import { STORAGE } from '../config';
-import { requireStorage } from './firebase';
 import { fileExtensionFor } from './clipStore';
+import { CLIP_BUCKET, requireSupabase } from './supabase';
 
 /**
- * CLOUD STORAGE TRANSPORT
- * =======================
- * The alternative to the peer-to-peer route: the phone uploads the clip to
- * Firebase Cloud Storage and the referee downloads it.
+ * SUPABASE STORAGE TRANSPORT
+ * ==========================
+ * The alternative to the peer-to-peer route: the phone uploads the clip and the
+ * referee downloads it.
  *
  * Trade-off against the data channel, measured rather than assumed:
- *   + works on any network that can reach the internet, so venue Wi-Fi with
- *     client isolation (the one failure mode that kills the peer route) is a
+ *   + works on any network that reaches the internet, so venue Wi-Fi with
+ *     client isolation — the one failure that kills the peer route — is a
  *     non-issue;
  *   - pays an upload AND a download instead of one LAN hop, so it is usually
- *     slower on a good local network;
- *   - requires the Blaze plan.
+ *     slower on a healthy local network.
  *
- * Nothing here is meant to persist. Objects are deleted as soon as the referee
- * has the bytes, and the bucket should carry a 1-day lifecycle rule as a
- * backstop (see the README).
+ * Unlike the Firebase version this needs no paid plan: Storage is on the
+ * Supabase free tier. Egress is the thing to watch (5 GB/month), and since
+ * clips are deleted on arrival a pilot will not come close.
+ *
+ * Nothing here persists. Objects are deleted as soon as the referee has the
+ * bytes, closing a session purges the rest, and the bucket is private so an
+ * object is only reachable through the API with the anon key.
  */
 
 export function clipObjectPath(
@@ -45,8 +41,12 @@ export interface UploadResult {
 }
 
 /**
- * Uploads one clip. Resumable so a dropped connection mid-upload resumes rather
- * than restarting, which matters on gym Wi-Fi.
+ * Uploads one clip and returns a short-lived signed URL for it.
+ *
+ * Supabase has no resumable browser upload and no progress events on a plain
+ * `upload()`, so progress is reported as a start and a finish rather than a
+ * smooth bar. The timing — which is what the analysis actually needs — is
+ * measured around the whole call and is exact.
  */
 export async function uploadClip(
   code: string,
@@ -55,48 +55,43 @@ export async function uploadClip(
   blob: Blob,
   mimeType: string,
   onProgress?: (pct: number) => void,
-  signal?: { aborted: boolean },
 ): Promise<UploadResult> {
-  const storage = requireStorage();
+  const supabase = requireSupabase();
   const storagePath = clipObjectPath(code, challengeId, cameraId, mimeType);
-  const objectRef = ref(storage, storagePath);
   const startedAt = performance.now();
 
-  const task = uploadBytesResumable(objectRef, blob, {
+  onProgress?.(1);
+
+  const upload = supabase.storage.from(CLIP_BUCKET).upload(storagePath, blob, {
     contentType: mimeType,
-    // Clips are transient. Tell any cache in the path not to hold on to them.
-    cacheControl: 'private, max-age=0, no-store',
+    upsert: true,
+    // Clips are transient; nothing in the path should hold on to them.
+    cacheControl: 'no-store',
   });
 
-  await new Promise<void>((resolve, reject) => {
-    const timeout = setTimeout(() => {
-      task.cancel();
-      reject(new Error(`Upload timed out after ${STORAGE.uploadTimeoutMs / 1000}s`));
-    }, STORAGE.uploadTimeoutMs);
+  const timeout = new Promise<never>((_, reject) =>
+    setTimeout(
+      () => reject(new Error(`Upload timed out after ${STORAGE.uploadTimeoutMs / 1000}s`)),
+      STORAGE.uploadTimeoutMs,
+    ),
+  );
 
-    task.on(
-      'state_changed',
-      (snap) => {
-        if (signal?.aborted) {
-          task.cancel();
-          return;
-        }
-        onProgress?.(Math.round((snap.bytesTransferred / Math.max(1, snap.totalBytes)) * 100));
-      },
-      (err) => {
-        clearTimeout(timeout);
-        reject(err);
-      },
-      () => {
-        clearTimeout(timeout);
-        resolve();
-      },
-    );
-  });
+  const { error } = await Promise.race([upload, timeout]);
+  if (error) throw new Error(error.message);
 
   const uploadMs = performance.now() - startedAt;
-  const downloadUrl = await getDownloadURL(objectRef);
-  return { storagePath, downloadUrl, uploadMs, bytes: blob.size };
+  onProgress?.(100);
+
+  // The bucket is private, so hand the referee a signed URL rather than making
+  // objects world-readable. An hour is far longer than a clip ever lives.
+  const { data: signed, error: signError } = await supabase.storage
+    .from(CLIP_BUCKET)
+    .createSignedUrl(storagePath, 3600);
+  if (signError || !signed?.signedUrl) {
+    throw new Error(signError?.message ?? 'Could not sign the clip URL');
+  }
+
+  return { storagePath, downloadUrl: signed.signedUrl, uploadMs, bytes: blob.size };
 }
 
 export interface DownloadResult {
@@ -108,44 +103,44 @@ export interface DownloadResult {
 export async function downloadClip(url: string): Promise<DownloadResult> {
   const startedAt = performance.now();
   const res = await fetch(url, { cache: 'no-store' });
-  if (!res.ok) {
-    throw new Error(`Download failed: HTTP ${res.status}`);
-  }
+  if (!res.ok) throw new Error(`Download failed: HTTP ${res.status}`);
   const blob = await res.blob();
   return { blob, downloadMs: performance.now() - startedAt };
 }
 
 /**
- * Deletes one clip object. Called as soon as the referee has the bytes, because
- * none of this is supposed to stick around.
+ * Deletes one clip object, as soon as the referee has the bytes, because none
+ * of this is supposed to stick around.
  */
 export async function deleteClipObject(storagePath: string): Promise<void> {
   try {
-    await deleteObject(ref(requireStorage(), storagePath));
+    await requireSupabase().storage.from(CLIP_BUCKET).remove([storagePath]);
   } catch {
-    // Already gone, or the rules refused it. The lifecycle rule is the backstop.
+    // Already gone, or the policy refused it. Closing the session sweeps up.
   }
 }
 
 /**
  * Deletes everything this session put in the bucket. Wired to a button on the
- * referee screen so a pilot can be cleaned up without opening the console.
+ * referee screen so a pilot can be cleaned up without opening a dashboard.
  */
 export async function purgeSessionObjects(code: string): Promise<number> {
-  const storage = requireStorage();
+  const supabase = requireSupabase();
+  const root = `sessions/${code}/challenges`;
   let removed = 0;
 
-  const walk = async (path: string): Promise<void> => {
-    const listing = await listAll(ref(storage, path));
-    await Promise.all(
-      listing.items.map(async (item) => {
-        await deleteObject(item).catch(() => undefined);
-        removed += 1;
-      }),
-    );
-    await Promise.all(listing.prefixes.map((prefix) => walk(prefix.fullPath)));
-  };
+  const { data: challenges, error } = await supabase.storage.from(CLIP_BUCKET).list(root);
+  if (error) throw new Error(error.message);
 
-  await walk(`sessions/${code}`);
+  for (const entry of challenges ?? []) {
+    const { data: files } = await supabase.storage
+      .from(CLIP_BUCKET)
+      .list(`${root}/${entry.name}`);
+    const paths = (files ?? []).map((f) => `${root}/${entry.name}/${f.name}`);
+    if (paths.length === 0) continue;
+    const { error: removeError } = await supabase.storage.from(CLIP_BUCKET).remove(paths);
+    if (!removeError) removed += paths.length;
+  }
+
   return removed;
 }

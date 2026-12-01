@@ -19,9 +19,9 @@ export type TransferState = 'pending' | 'sending' | 'ready' | 'failed';
  *
  *  - `peer`    direct over the WebRTC data channel. No cloud, no billing, but
  *              it dies if the venue's access point isolates clients.
- *  - `storage` phone uploads to Firebase Cloud Storage, referee downloads.
- *              Works through any network that can reach the internet, but it
- *              needs the Blaze plan and pays an upload AND a download.
+ *  - `storage` phone uploads to Supabase Storage, referee downloads. Works
+ *              through any network that can reach the internet, but it pays an
+ *              upload AND a download instead of one LAN hop.
  *  - `both`    runs both at once and records the timings of each. This is the
  *              measurement mode: it is how you find out which one is actually
  *              faster on a given court.
@@ -96,7 +96,7 @@ export interface ChallengeDoc {
   source: 'live' | 'manual' | 'demo';
 }
 
-/** Per-angle clip metadata. The bytes live in IndexedDB / memory, never Firestore. */
+/** Per-angle clip metadata. The bytes live in IndexedDB / memory, never in a row. */
 export interface ClipMeta {
   cameraId: string;
   position: PositionId | null;

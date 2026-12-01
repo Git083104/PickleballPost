@@ -10,7 +10,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "firebase": "^13.4.0",
+    "@supabase/supabase-js": "^2.120.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-router-dom": "^7.18.7"
@@ -26,5 +26,5 @@
     "typescript": "~7.0.2",
     "vite": "^8.4.0"
   },
-  "description": "Pickleball line-call appeal replay \u2014 synced multi-angle review for referees"
+  "description": "Pickleball line-call appeal replay — synced multi-angle review for referees"
 }

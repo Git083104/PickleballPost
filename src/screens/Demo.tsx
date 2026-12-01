@@ -17,7 +17,7 @@ import { RulingPanel } from '../components/RulingPanel';
 /**
  * Demo and manual mode.
  *
- * Deliberately independent of Firebase and of any camera: this is the path that
+ * Deliberately independent of Supabase and of any camera: this is the path that
  * has to work in a classroom with no court, and the fallback at a venue where
  * peer-to-peer transfer is blocked.
  */
@@ -104,7 +104,7 @@ export function DemoScreen() {
             Demo &amp; manual review
           </h1>
           <p className="text-sm text-ink-400">
-            The same viewer the referee uses, with no cameras and no Firebase.
+            The same viewer the referee uses, with no cameras and no backend.
           </p>
         </div>
         <Link to="/" className="text-sm font-semibold text-sky-signal hover:underline">

@@ -60,13 +60,6 @@ export const TRANSFER = {
   clipTimeoutMs: 45_000,
 } as const;
 
-export const PRESENCE = {
-  /** Camera writes a heartbeat this often. */
-  heartbeatMs: 3_000,
-  /** Referee treats a camera with no heartbeat for this long as disconnected. */
-  staleMs: 10_000,
-} as const;
-
 export const CLOCK = {
   /** NTP-style samples per sync round. */
   samples: 9,

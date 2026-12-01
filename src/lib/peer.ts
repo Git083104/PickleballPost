@@ -1,14 +1,14 @@
 import { CLOCK, ICE_SERVERS, TRANSFER, type PositionId } from '../config';
 import { decode, encode, type CameraToRef, type RefToCamera } from './protocol';
-import * as firestoreSignaling from './signaling';
+import * as realtimeSignaling from './signaling';
 
 /**
  * Everything the peer layer needs from a signaling transport.
  *
- * Firestore is the production implementation. Keeping it behind an interface
- * means the connection logic — offer/answer, trickle ICE, reconnect, chunked
- * transfer — can be exercised end to end with an in-memory transport, without a
- * Firebase project or an emulator.
+ * Realtime Broadcast is the production implementation. Keeping it behind an
+ * interface means the connection logic — offer/answer, trickle ICE, reconnect,
+ * chunked transfer — can be exercised end to end with an in-memory transport,
+ * without a Supabase project at all.
  */
 export interface SignalingPort {
   publishOffer(code: string, cameraId: string, offer: RTCSessionDescriptionInit): Promise<void>;
@@ -38,14 +38,14 @@ export interface SignalingPort {
   clearSignaling(code: string, cameraId: string): Promise<void>;
 }
 
-const defaultSignaling: SignalingPort = firestoreSignaling;
+const defaultSignaling: SignalingPort = realtimeSignaling;
 
 /**
  * PEER LINK
  * =========
  * One RTCPeerConnection per camera, carrying a single reliable, ordered
- * RTCDataChannel. Clip bytes go over this channel, so Cloud Storage (and the
- * Blaze plan it now requires) is not in the picture.
+ * RTCDataChannel. On the Direct transport clip bytes go over this channel and
+ * never touch the backend at all.
  *
  * The link is opened when a camera JOINS, not when a challenge fires. ICE
  * gathering and DTLS take a couple of seconds; paying that at join time is what
@@ -126,7 +126,7 @@ export interface CameraLinkOptions {
   onCollect: (challengeId: string) => void;
   onClockOffset: (offsetMs: number, rttMs: number) => void;
   onProbeRequest: (sizeBytes: number) => void;
-  /** Defaults to the Firestore transport; overridden in tests. */
+  /** Defaults to the Broadcast transport; overridden in tests. */
   signaling?: SignalingPort;
 }
 

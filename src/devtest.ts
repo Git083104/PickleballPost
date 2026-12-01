@@ -32,7 +32,7 @@ const check = (ok: boolean, label: string, detail = '') => {
   log(`${ok ? 'PASS' : 'FAIL'}  ${label}${detail ? `  — ${detail}` : ''}`);
 };
 
-/** In-memory stand-in for the Firestore signaling collection. */
+/** In-memory stand-in for the Realtime signalling channel. */
 function memorySignaling(): SignalingPort {
   const offers = new Map<string, RTCSessionDescriptionInit>();
   const answers = new Map<string, RTCSessionDescriptionInit>();

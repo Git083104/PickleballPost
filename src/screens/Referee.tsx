@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { ChallengeLog } from '../components/ChallengeLog';
 import { CameraRoster } from '../components/CameraRoster';
@@ -17,14 +17,13 @@ import {
   upsertClipMeta,
 } from '../lib/challenges';
 import { getClipsForChallenge, putClip } from '../lib/clipStore';
-import { firebaseConfigured, storageConfigured } from '../lib/firebaseConfig';
+import { supabaseConfigured, storageConfigured } from '../lib/supabaseConfig';
 import { RefereeHub, type IncomingClip } from '../lib/peer';
 import { deleteClipObject, downloadClip, purgeSessionObjects } from '../lib/storageTransport';
 import { STORAGE } from '../config';
 import { TransferAnalysis } from '../components/TransferAnalysis';
 import {
   closeSession,
-  effectiveStatus,
   isValidCode,
   setCourtNumber,
   setTransport,
@@ -71,15 +70,13 @@ export function RefereeScreen() {
   activeRef.current = active;
   const firstClipRef = useRef(false);
 
-  const now = Date.now();
-  const liveCameras = useMemo(
-    () => cameras.filter((c) => effectiveStatus(c, now) !== 'disconnected'),
-    [cameras, now],
-  );
+  // Presence membership is liveness: every camera in the roster is on the
+  // court right now, so there is nothing to filter and no staleness timer.
+  const liveCameras = cameras;
 
   /* ------------------------------------------------------------ subscriptions */
   useEffect(() => {
-    if (!firebaseConfigured || !isValidCode(code)) return;
+    if (!supabaseConfigured || !isValidCode(code)) return;
     const unsubs: (() => void)[] = [];
     try {
       unsubs.push(
@@ -203,7 +200,7 @@ export function RefereeScreen() {
   );
 
   useEffect(() => {
-    if (!firebaseConfigured || !isValidCode(code)) return;
+    if (!supabaseConfigured || !isValidCode(code)) return;
     const hub = new RefereeHub(code, {
       onState: () => undefined,
       onClip: (clip) => void acceptClip(clip, 'peer'),
@@ -251,7 +248,7 @@ export function RefereeScreen() {
    * and then delete the object — nothing here is meant to persist.
    */
   useEffect(() => {
-    if (!firebaseConfigured || !storageConfigured || !isValidCode(code)) return;
+    if (!supabaseConfigured || !storageConfigured || !isValidCode(code)) return;
     if (!active) return;
     const inFlight = new Set<string>();
 
@@ -343,7 +340,7 @@ export function RefereeScreen() {
       setActive(challenge);
       setElapsedMs(0);
 
-      // Fire down the warm data channels. Firestore is the backstop: a camera
+      // Fire down the warm data channels. The challenges table is the backstop: a camera
       // whose channel is momentarily down still sees the challenge document.
       const reached = hubRef.current?.collect(challenge.id) ?? [];
       setPending(Object.fromEntries(reached.map((id) => [id, 0])));
@@ -412,7 +409,7 @@ export function RefereeScreen() {
 
   /* --------------------------------------------- clip metadata for the CSV log */
   useEffect(() => {
-    if (!firebaseConfigured || !isValidCode(code)) return;
+    if (!supabaseConfigured || !isValidCode(code)) return;
     const unsubs = challenges.slice(0, 40).map((ch) =>
       subscribeClips(code, ch.id, (metas) =>
         setLogClips((prev) => ({ ...prev, [ch.id]: metas })),
@@ -477,8 +474,8 @@ export function RefereeScreen() {
           It may have been closed. Start a new one from the home screen.
         </Banner>
       )}
-      {!firebaseConfigured && (
-        <Banner tone="warn" title="Firebase is not configured">
+      {!supabaseConfigured && (
+        <Banner tone="warn" title="Supabase is not configured">
           Live cameras need it. You can still review clips by hand below — see the README.
         </Banner>
       )}

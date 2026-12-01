@@ -2,10 +2,10 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Banner, Button, Field, Panel, inputClass } from '../components/ui';
 import type { TransportMode } from '../types';
-import { firebaseConfigured, missingConfigKeys, storageConfigured } from '../lib/firebaseConfig';
+import { supabaseConfigured, missingConfigKeys, storageConfigured } from '../lib/supabaseConfig';
 
 /**
- * The session helpers pull in the Firestore SDK, so they are imported on demand:
+ * The session helpers pull in the Supabase client, so they are imported on demand:
  * the home screen itself stays small for the devices that only pass through it.
  */
 const sessionLib = () => import('../lib/session');
@@ -81,8 +81,8 @@ export function HomeScreen() {
         </p>
       </header>
 
-      {!firebaseConfigured && (
-        <Banner tone="warn" title="Firebase is not configured">
+      {!supabaseConfigured && (
+        <Banner tone="warn" title="Supabase is not configured">
           Live sessions need{' '}
           <code className="text-xs">{missingConfigKeys.join(', ')}</code> in your environment. Demo
           mode and manual clip review work without it — see the README.
@@ -109,7 +109,7 @@ export function HomeScreen() {
               transport === 'peer'
                 ? 'Phone straight to this laptop. Fastest on a good LAN, but blocked by Wi-Fi that isolates clients.'
                 : transport === 'storage'
-                  ? 'Via Cloud Storage. Works on any network that reaches the internet. Needs the Blaze plan.'
+                  ? 'Via Supabase Storage. Works on any network that reaches the internet, and costs nothing on the free tier.'
                   : 'Runs both at once and times each one, so you can see which actually wins on this court.'
             }
           >
@@ -130,7 +130,7 @@ export function HomeScreen() {
                   onClick={() => setTransport(id)}
                   title={
                     id !== 'peer' && !storageConfigured
-                      ? 'Set VITE_FIREBASE_STORAGE_BUCKET to enable this'
+                      ? 'Storage is switched off for this build'
                       : undefined
                   }
                 >
@@ -144,7 +144,7 @@ export function HomeScreen() {
             tone="primary"
             size="lg"
             onClick={() => void startReferee()}
-            disabled={busy !== 'none' || !firebaseConfigured}
+            disabled={busy !== 'none' || !supabaseConfigured}
           >
             {busy === 'create' ? 'Creating…' : 'Start as Referee'}
           </Button>
@@ -173,7 +173,7 @@ export function HomeScreen() {
             tone="primary"
             size="lg"
             onClick={() => void joinCamera()}
-            disabled={busy !== 'none' || !firebaseConfigured}
+            disabled={busy !== 'none' || !supabaseConfigured}
           >
             {busy === 'join' ? 'Joining…' : 'Join as Camera'}
           </Button>
@@ -184,7 +184,7 @@ export function HomeScreen() {
         <div className="flex flex-col gap-3 p-4">
           <p className="text-sm text-ink-400">
             Build four synthetic angles in this browser, or load your own clips, and use the full
-            replay viewer with no phones and no Firebase.
+            replay viewer with no phones and no backend.
           </p>
           <Button tone="neutral" size="lg" onClick={() => navigate('/demo')}>
             Open demo &amp; manual mode

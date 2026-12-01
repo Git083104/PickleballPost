@@ -8,38 +8,37 @@ records a ruling.
 Target: **tap to playable replay in under 15 seconds.** The app measures that itself and puts the
 number in the CSV, so the pilot produces evidence rather than impressions.
 
+Built on Vite + React + TypeScript and Supabase (Postgres, Realtime, Storage), deployable to
+Vercel. No paid plan required.
+
 ---
 
 ## What you have to provide
 
-Four values, all from one screen in the Firebase console. That is the entire list.
+Two values, from one screen in the Supabase dashboard. That is the entire list.
 
 | | |
 | --- | --- |
-| `VITE_FIREBASE_API_KEY` | from the Firebase web-app config snippet |
-| `VITE_FIREBASE_AUTH_DOMAIN` | same snippet |
-| `VITE_FIREBASE_PROJECT_ID` | same snippet |
-| `VITE_FIREBASE_APP_ID` | same snippet |
+| `VITE_SUPABASE_URL` | Project Settings → API Keys |
+| `VITE_SUPABASE_ANON_KEY` | same screen |
 
-Plus `VITE_FIREBASE_STORAGE_BUCKET` **only** if you want the Upload or Both transports.
-
-Step 3 below shows exactly where to find them and what each looks like.
+Plus running one SQL file. Step 2 below.
 
 **There is no API key for the transfer analysis.** It is not an AI feature and it does not call
 any service. The camera times its own upload with `performance.now()`, the laptop times its own
-download, and the two numbers are written to a Firestore document you already own. Nothing else
-is involved.
+download, and the two numbers go into a row in your own database. Nothing else is involved.
 
 **There are no other accounts.** No auth provider, no analytics, no AI service, no TURN server,
-no media API. The Firebase values and a Vercel account are the whole dependency list, and both
-have a free tier that covers this.
+no media API, and no paid plan — Storage is on the Supabase free tier, so both clip transports
+work without a credit card. Supabase and Vercel are the whole dependency list.
 
-A note on those four values: they are **public by design**. They identify your project, they do
-not grant access to it — that is what `firestore.rules` is for. They ship inside the JavaScript
-bundle and anyone can read them out of the deployed site. That is normal for a Firebase web app
-and is not a leak.
+A note on those two values: they are **public by design**. The anon key is built to be shipped
+to browsers; access is controlled by the RLS policies in
+`supabase/migrations/0001_replaypost.sql`, not by hiding it. It ships inside the JavaScript
+bundle and anyone can read it off the deployed site. That is normal and is not a leak.
 
----
+The one key that must **never** go in `.env.local` or this repo is the **service role** key,
+which bypasses RLS completely. ReplayPost never uses it.
 
 ## Two ways clips travel
 
@@ -50,9 +49,8 @@ how you find out which one actually wins on a given court instead of guessing.
 | --- | --- | --- |
 | Path | Phone → laptop, one LAN hop | Phone → Google → laptop |
 | Speed | Usually much faster | Pays an upload *and* a download |
-| Firebase plan | **Free (Spark)** | **Blaze required** |
+| Cost | Free | Free (Supabase Storage free tier) |
 | Killed by | Wi-Fi that isolates clients | Nothing, if the network reaches the internet |
-| Cost | None | Pennies, and only while clips exist |
 
 Pick the transport when you start a session, or change it any time from **Transfer analysis** on
 the referee screen. Every camera in the session follows it automatically.
@@ -65,7 +63,8 @@ below and the bucket cannot accumulate anything even if a device dies mid-challe
 
 - **Direct** for the real pilot, if step 3 of the test plan passes on the venue Wi-Fi. It is
   free and it is faster.
-- **Upload** if the venue blocks device-to-device traffic and you have no hotspot.
+- **Upload** if the venue blocks device-to-device traffic and you have no hotspot. It costs
+  nothing to keep as the fallback, so there is no reason not to have it configured.
 - **Both** for a few challenges early on, to get the numbers. The analysis panel shows the median
   for each route and which one delivered first; the CSV carries the same per-route columns.
 
@@ -102,97 +101,47 @@ npm install
 npm run dev
 ```
 
-Demo mode works immediately at <http://localhost:5173/#/demo> with no Firebase at all.
+Demo mode works immediately at <http://localhost:5173/#/demo> with no backend at all.
 
-### 2. Create the Firebase project
+### 2. Create the Supabase project and run the schema
 
-1. Go to <https://console.firebase.google.com> and click **Add project**. Any name.
-   Google Analytics is not needed — turn it off.
-2. In the left sidebar choose **Build → Firestore Database → Create database**.
-   Pick **Production mode** and any region near you. (The rules in this repo replace the
-   defaults in step 4.)
-3. **Spark (free) is enough for the Direct transport.** Only enable Storage if you want the
-   Upload transport or the Both comparison — see "Optional: Cloud Storage" below.
-4. Back on the project overview, click the **`</>`** (Web) icon to register a web app. Give it
-   any nickname and **skip** "Also set up Firebase Hosting".
+1. Go to <https://supabase.com/dashboard> and create a project. Any name. Pick a region near the
+   venue — every signalling message crosses it. Save the database password somewhere; you will
+   not need it for ReplayPost, but losing it is annoying later.
+2. Wait for it to finish provisioning (a minute or two).
+3. Open **SQL Editor** → **New query**. Paste the entire contents of
+   `supabase/migrations/0001_replaypost.sql` and press **Run**.
+
+That one file creates the tables, the RLS policies, the `clips` storage bucket, and adds the
+tables to the Realtime publication. It is idempotent, so running it twice is safe.
+
+> **If you skip the Realtime part**, the app loads and then silently never updates — no cameras
+> appear, challenges do not show up. That is why it is in the migration rather than a checkbox
+> you have to remember.
 
 ### 3. The exact values to paste
 
-After registering the web app, Firebase shows a config snippet. You can find it again at
-**Project settings (gear icon) → General → Your apps → SDK setup and configuration → Config**.
-
-Copy `.env.example` to `.env.local` and paste these **four** values:
-
-| Paste into                  | From the Firebase snippet | Looks like                             |
-| --------------------------- | ------------------------- | -------------------------------------- |
-| `VITE_FIREBASE_API_KEY`     | `apiKey`                  | `AIzaSyB...`                            |
-| `VITE_FIREBASE_AUTH_DOMAIN` | `authDomain`              | `your-project.firebaseapp.com`          |
-| `VITE_FIREBASE_PROJECT_ID`  | `projectId`               | `your-project`                          |
-| `VITE_FIREBASE_APP_ID`      | `appId`                   | `1:123456789012:web:abc123def456`       |
-
-Those four are all the Direct transport needs. `messagingSenderId` and `measurementId` are
-ignored. `storageBucket` is only needed for the Upload transport — see below.
+**Project Settings → API Keys.** Copy `.env.example` to `.env.local` and paste in two values:
 
 ```bash
 cp .env.example .env.local
 ```
 
-These values are public by design: they identify the project, they do not grant access. Access is
-controlled by `firestore.rules`.
+| Paste into | From the dashboard | Looks like |
+| --- | --- | --- |
+| `VITE_SUPABASE_URL` | Project URL | `https://abcdefgh.supabase.co` |
+| `VITE_SUPABASE_ANON_KEY` | the `anon` / `public` key | a long `eyJhbGciOi...` string |
 
-### 4. Deploy the security rules
+No quotes, no spaces around the `=`.
 
-```bash
-npx firebase login
-```
+**Do not copy the `service_role` key.** It bypasses RLS entirely and has no business in a
+browser. ReplayPost never uses it.
 
-```bash
-cp .firebaserc.example .firebaserc
-```
+That is the whole setup. Storage already works — the migration created the bucket, and the
+Supabase free tier includes it — so the Upload and Both transports are available immediately,
+with no billing step.
 
-Edit `.firebaserc` and replace `your-firebase-project-id` with your actual project id, then:
-
-```bash
-npx firebase deploy --only firestore:rules
-```
-
-Without this step Firestore stays in production lockdown and nothing will connect.
-
-### 5. Optional: Cloud Storage, for the Upload transport
-
-Skip this if you only want the Direct route.
-
-1. **Upgrade to Blaze.** Firebase console → the gear → **Usage and billing** → **Modify plan** →
-   Blaze. You will need a card.
-2. **Set a budget alert immediately**, before you forget: in the same billing screen, set a
-   budget of a dollar or two with an email alert. At this volume the real cost is effectively
-   zero — a few hundred 10 s clips that are deleted on arrival sit well inside the free
-   allowances — but an alert means a mistake cannot quietly run up a bill.
-3. Console → **Build → Storage → Get started**. Production mode, same region as Firestore.
-4. Add the bucket to `.env.local`. It is the `storageBucket` line of the same config snippet:
-
-   ```
-   VITE_FIREBASE_STORAGE_BUCKET=your-project-id.firebasestorage.app
-   ```
-
-   Older projects show `your-project-id.appspot.com` instead. Use whatever the console shows.
-
-5. Deploy the Storage rules:
-
-   ```bash
-   npx firebase deploy --only storage
-   ```
-
-6. **Add a lifecycle rule as a backstop.** The app deletes clips as soon as they arrive, but a
-   phone that dies mid-upload cannot clean up after itself. In the
-   [Google Cloud console](https://console.cloud.google.com/storage/browser) → your bucket →
-   **Lifecycle** → **Add a rule** → delete objects older than **1 day**. This guarantees nothing
-   accumulates, ever.
-
-The Upload and Both buttons stay greyed out until `VITE_FIREBASE_STORAGE_BUCKET` is set, with the
-reason shown on screen.
-
-### 6. Deploy to Vercel
+### 4. Deploy to Vercel
 
 The repo is on GitHub, so let Vercel build from it — every push then redeploys.
 
@@ -200,33 +149,41 @@ The repo is on GitHub, so let Vercel build from it — every push then redeploys
 2. **Import** `Git083104/PickleballPost`.
 3. Vercel reads `vercel.json` and detects Vite, so leave the build settings alone:
    framework **Vite**, build `npm run build`, output `dist`.
-4. **Before clicking Deploy**, expand **Environment Variables** and add the values from your
-   `.env.local`. Paste each name and value, leaving all three environments ticked:
+4. **Before clicking Deploy**, expand **Environment Variables** and add both values from your
+   `.env.local`, leaving all three environments ticked:
 
-   | Name | Required |
-   | --- | --- |
-   | `VITE_FIREBASE_API_KEY` | yes |
-   | `VITE_FIREBASE_AUTH_DOMAIN` | yes |
-   | `VITE_FIREBASE_PROJECT_ID` | yes |
-   | `VITE_FIREBASE_APP_ID` | yes |
-   | `VITE_FIREBASE_STORAGE_BUCKET` | only for the Upload / Both transports |
+   | Name |
+   | --- |
+   | `VITE_SUPABASE_URL` |
+   | `VITE_SUPABASE_ANON_KEY` |
 
 5. **Deploy.** You get an HTTPS URL like `pickleball-post.vercel.app`. That is the URL the
    phones use.
 
-If you add or change a variable later, Vercel does **not** rebuild on its own — these are baked
+If you add or change a variable later, Vercel does **not** rebuild on its own — Vite bakes them
 in at build time. Go to **Deployments → the latest one → ⋯ → Redeploy**.
 
-> **Checking it worked:** open the deployed URL. If the orange "Firebase is not configured"
-> banner is showing, the variables did not reach the build. The most common cause is adding them
-> after the first deploy and not redeploying.
+> **Checking it worked:** open the deployed URL. If the orange "Supabase is not configured"
+> banner is showing, the variables did not reach the build. The usual cause is adding them after
+> the first deploy and not redeploying.
 
-Prefer the CLI? `npx vercel` then `npx vercel --prod` does the same thing, with
-`npx vercel env add VITE_FIREBASE_API_KEY` for each variable.
+Prefer the CLI? `npx vercel` then `npx vercel --prod`, with
+`npx vercel env add VITE_SUPABASE_URL` for each variable.
 
 **HTTPS is not optional.** `getUserMedia`, Wake Lock and WebRTC all refuse to run on plain
 `http://` from a phone. That is why the phones must use the Vercel URL rather than your laptop's
 IP during a real match.
+
+### 5. The day before the tournament: wake the project up
+
+**Free Supabase projects pause after a week of inactivity.** A paused project looks exactly like
+a broken one: nothing connects and the error is unhelpful.
+
+Open the dashboard the day before and, if it is paused, click **Restore**. Restoring takes a few
+minutes, which is fine the day before and ruinous at the venue. Then load the deployed URL once
+to confirm.
+
+If this is going to be used regularly rather than once, the Pro plan removes the pause.
 
 ---
 
@@ -287,6 +244,27 @@ the pair restarts with the phase preserved.
 A 10 s period with a 5 s stagger would only guarantee 5 s, which is why the numbers are 16 and 8.
 Both live in `src/config.ts`.
 
+### The camera roster and signalling
+
+Neither is a table.
+
+The roster is **Realtime Presence**: each phone publishes its position, codec, battery and
+status into a shared channel. A phone that locks its screen, sleeps or leaves Wi-Fi drops off the
+channel and disappears from the referee's list on its own. That replaces a heartbeat write every
+three seconds per camera plus a staleness timer, and makes disconnect detection the transport's
+job rather than ours.
+
+WebRTC signalling is **Realtime Broadcast**: SDP offers, answers and ICE candidates are
+worthless three seconds after they are produced and have no business being rows. Nothing is
+stored, so there is nothing to clean up.
+
+Broadcast has one catch worth knowing, because it bit this app during the port: **it does not
+replay.** A message sent before you joined the channel is gone, where Firestore would have handed
+a late-joining referee the camera's existing offer. So the handshake is request/response — when
+the referee starts watching for a camera it broadcasts `request-offer` and the camera replies
+with a fresh one. That covers every ordering, including either side reloading, because the side
+that arrives late is always the one that asks.
+
 ### Keeping angles in sync
 
 Each camera's clock is measured against the referee's with an NTP-style exchange over the already
@@ -301,9 +279,9 @@ IndexedDB on the phone that recorded it, and IndexedDB on the laptop that receiv
 why reloading the referee's browser mid-match recovers the replay, and why reopening a challenge
 from the log only works on the device that received it.
 
-On the Upload transport a clip also passes through Cloud Storage, but only in transit: the
-referee deletes the object as soon as the download completes, and the lifecycle rule sweeps up
-anything a dead device left behind.
+On the Upload transport a clip also passes through Supabase Storage, but only in transit: the
+referee deletes the object as soon as the download completes, closing the session purges the
+rest, and there is a **Clear bucket** button for anything a dead device left behind.
 
 ### Measuring the two routes
 
@@ -322,14 +300,29 @@ compared fairly against the direct route's end-to-end time. The CSV carries
 
 There is no authentication. **Knowing the four-character session code is the whole entry
 condition.** That is a deliberate trade for a 90-minute tournament pilot, not a pattern to
-copy. The rules in `firestore.rules` still prevent the obvious abuse:
+copy. The RLS policies in `supabase/migrations/0001_replaypost.sql` still prevent the obvious
+abuse:
 
-- sessions cannot be **listed**, so codes cannot be enumerated;
-- writes are shape- and size-checked, so the project cannot be used as free storage;
-- everything is scoped under `sessions/{code}`;
-- **sessions stop working 12 hours after creation**, so a leaked code does not stay live.
+- **sessions stop working 12 hours after creation**, enforced in the policies themselves, so a
+  leaked code does not stay live and an expired one dies immediately whether or not anything has
+  swept it up;
+- challenge and clip access is gated on the session being live, via `session_is_live()`;
+- looking a session up goes through the `get_session(code)` function, so finding one requires
+  knowing its code;
+- column constraints bound every field, and the storage bucket is capped at 40 MB per object and
+  `video/*` only, so neither can be used as free storage;
+- the bucket is **private**: objects are only reachable through the API, not by guessing a URL;
+- nothing the client can do deletes a session — there is no delete policy.
 
-Before using this for anything beyond a pilot, put real auth in front of it.
+**One thing is genuinely weaker than the Firebase version this replaced.** Realtime needs a
+`SELECT` policy on a table to deliver change events, so `sessions` is readable, which means
+someone with your project URL and anon key can **list active session codes**. The Firestore
+rules prevented that. For a 90-minute pilot carrying no personal data — court numbers, in/out
+rulings and transient clips — that is an acceptable trade, but it is a real difference and you
+should know about it.
+
+Before using this for anything beyond a pilot, put Supabase Auth in front of it and scope the
+policies to `auth.uid()`.
 
 ---
 
@@ -346,14 +339,24 @@ included in the production build.
 
 `TEST-PLAN.md` has the 10-step on-court check for 2 phones and 1 laptop.
 
+The harness runs the real `CameraLink` and `RefereeHub` against an in-memory `SignalingPort`, so
+it covers the peer layer without a Supabase project. What it does **not** cover is Realtime
+itself — Presence, Broadcast signalling and the table subscriptions need a live project, which
+is what step 2 of the test plan is for.
+
 ---
 
 ## Known limits
 
 - **No TURN server.** The Direct transport needs a network that permits device-to-device
   traffic. The Upload transport is the answer when it does not.
-- **The Upload transport needs the Blaze plan**, and pays both an upload and a download. It is
-  the fallback and the measurement baseline, not the default.
+- **The Upload transport pays both an upload and a download**, so it is usually slower than
+  Direct on a healthy LAN. It is the fallback and the measurement baseline, not the default. It
+  costs nothing, though — Storage is on the free tier.
+- **Free Supabase projects pause after a week of inactivity.** Wake it the day before a match;
+  see setup step 5.
+- **Session codes are enumerable** by anyone holding your project URL and anon key. See the
+  security section.
 - **Sync is good, not forensic.** Clock sync lands within a few milliseconds, but `MediaRecorder`
   timestamps are approximate. Expect to use the nudge. This is not a line-calling system; it is a
   replay system for a human to decide with.

@@ -2,11 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { StatusLight } from '../components/StatusLight';
 import { Banner, Button, Panel, Stat, formatBytes } from '../components/ui';
-import { BUFFER, POSITIONS, PRESENCE, TRANSFER, type PositionId } from '../config';
+import { BUFFER, POSITIONS, TRANSFER, type PositionId } from '../config';
 import { BATTERY_TIPS, useBattery } from '../lib/battery';
 import { downloadBlob, fileExtensionFor, putClip, pruneTo } from '../lib/clipStore';
 import { patchClipMeta, subscribeChallenges } from '../lib/challenges';
-import { firebaseConfigured, storageConfigured } from '../lib/firebaseConfig';
+import { closeSignalingChannel } from '../lib/signaling';
+import { supabaseConfigured, storageConfigured } from '../lib/supabaseConfig';
 import { CameraLink, type LinkState } from '../lib/peer';
 import {
   CameraPermissionError,
@@ -20,15 +21,13 @@ import {
 } from '../lib/recorder';
 import { uploadClip } from '../lib/storageTransport';
 import {
-  effectiveStatus,
   isValidCode,
-  joinAsCamera,
-  leaveCamera,
+  joinRoster,
   newCameraId,
   subscribeCameras,
   subscribeSession,
-  updateCamera,
 } from '../lib/session';
+import type { CameraPresence } from '../lib/session';
 import type { CameraStatus, ClipTimings, TransportMode } from '../types';
 import { useWakeLock } from '../lib/wakeLock';
 
@@ -108,6 +107,8 @@ export function CameraScreen() {
   /** The referee owns the transport choice; the camera follows it. */
   const transportRef = useRef<TransportMode>('peer');
   const clipsRef = useRef<SentClip[]>([]);
+  /** This camera's Presence entry. Replaces heartbeat writes entirely. */
+  const rosterRef = useRef<ReturnType<typeof joinRoster> | null>(null);
   const battery = useBattery();
   const wakeLock = useWakeLock(started);
 
@@ -125,7 +126,7 @@ export function CameraScreen() {
 
   /* ------------------------------------------- transport chosen by the referee */
   useEffect(() => {
-    if (!firebaseConfigured || !isValidCode(code)) return;
+    if (!supabaseConfigured || !isValidCode(code)) return;
     try {
       return subscribeSession(code, (session) => {
         const mode = session?.transport ?? 'peer';
@@ -139,15 +140,13 @@ export function CameraScreen() {
 
   /* ------------------------------------------------- roster (claim a position) */
   useEffect(() => {
-    if (!firebaseConfigured || !isValidCode(code)) return;
+    if (!supabaseConfigured || !isValidCode(code)) return;
     try {
       return subscribeCameras(code, (cams) => {
-        const now = Date.now();
+        // Presence membership is liveness: anyone in this list is on the court.
         setTaken(
           new Set(
-            cams
-              .filter((c) => c.id !== cameraId && c.position && effectiveStatus(c, now) !== 'disconnected')
-              .map((c) => c.position as string),
+            cams.filter((c) => c.id !== cameraId && c.position).map((c) => c.position as string),
           ),
         );
       });
@@ -201,13 +200,22 @@ export function CameraScreen() {
       setPosition(chosen);
       positionRef.current = chosen;
 
-      await joinAsCamera(code, cameraId, chosen).catch(() => undefined);
-      await updateCamera(code, cameraId, {
-        mimeType,
-        resolution: described.width && described.height ? `${described.width}×${described.height}` : null,
-        frameRate: described.frameRate,
+      const presence: CameraPresence = {
+        id: cameraId,
+        position: chosen,
         status: 'ready',
-      }).catch(() => undefined);
+        mimeType,
+        batteryPct: null,
+        charging: null,
+        clockOffsetMs: null,
+        rtcState: 'unknown',
+        resolution:
+          described.width && described.height ? `${described.width}×${described.height}` : null,
+        frameRate: described.frameRate,
+        userAgent: navigator.userAgent.slice(0, 180),
+        lastError: null,
+      };
+      rosterRef.current = joinRoster(code, cameraId, presence);
 
       // Peer link opens now, not at challenge time — ICE and DTLS cost seconds.
       const link = new CameraLink({
@@ -215,14 +223,12 @@ export function CameraScreen() {
         cameraId,
         onState: (s, rtc) => {
           setLinkState(s);
-          void updateCamera(code, cameraId, { rtcState: rtc }).catch(() => undefined);
+          rosterRef.current?.update({ rtcState: rtc });
         },
         onCollect: (challengeId) => handleCollectRef.current(challengeId),
         onClockOffset: (offsetMs) => {
           setClockOffset(offsetMs);
-          void updateCamera(code, cameraId, { clockOffsetMs: Math.round(offsetMs) }).catch(
-            () => undefined,
-          );
+          rosterRef.current?.update({ clockOffsetMs: Math.round(offsetMs) });
         },
         onProbeRequest: (sizeBytes) => {
           void link.sendProbe(sizeBytes).catch(() => undefined);
@@ -239,10 +245,7 @@ export function CameraScreen() {
         onError: (err) => {
           setFatal(`Recorder problem: ${err.message}`);
           setStatus('error');
-          void updateCamera(code, cameraId, {
-            status: 'error',
-            lastError: err.message.slice(0, 180),
-          }).catch(() => undefined);
+          rosterRef.current?.update({ status: 'error', lastError: err.message.slice(0, 180) });
         },
       });
       recorderRef.current = recorder;
@@ -466,13 +469,13 @@ export function CameraScreen() {
   }, [clips]);
 
   /**
-   * Firestore is the backstop for the challenge signal: if the data channel is
+   * The challenges table is the backstop for the challenge signal: if the data channel is
    * briefly down when CHALLENGE is tapped, the phone still sees the new
    * challenge document and harvests the clip, so the footage is not lost even
    * when the transfer has to be retried.
    */
   useEffect(() => {
-    if (!started || !firebaseConfigured || !isValidCode(code)) return;
+    if (!started || !supabaseConfigured || !isValidCode(code)) return;
     const joinedAt = Date.now();
     try {
       return subscribeChallenges(code, (challenges) => {
@@ -489,7 +492,7 @@ export function CameraScreen() {
 
   /* ------------------------------------------------------- local status poll */
   /**
-   * Deliberately independent of Firebase and of the referee link: whoever is
+   * Deliberately independent of the backend and of the referee link: whoever is
    * holding the phone must always be able to see whether it is actually
    * buffering, including when the network has gone away entirely.
    */
@@ -513,36 +516,36 @@ export function CameraScreen() {
     return () => clearInterval(id);
   }, [battery.charging, battery.pct, caps, started, status]);
 
-  /* --------------------------------------------------------------- heartbeat */
+  /* ------------------------------------------------------- roster presence */
+  /**
+   * No heartbeat loop. Presence membership is the liveness signal — a phone
+   * that locks, sleeps or leaves Wi-Fi drops off the channel and disappears
+   * from the referee's roster on its own. This only pushes a new payload when
+   * something the referee displays has actually changed.
+   */
   useEffect(() => {
-    if (!started || !firebaseConfigured) return;
-    const tick = () => {
-      void updateCamera(code, cameraId, {
-        lastHeartbeat: Date.now(),
-        status,
-        batteryPct: battery.pct,
-        charging: battery.charging,
-      }).catch(() => undefined);
-    };
-    tick();
-    const id = setInterval(tick, PRESENCE.heartbeatMs);
-    return () => clearInterval(id);
-  }, [battery.charging, battery.pct, cameraId, code, started, status]);
+    if (!started) return;
+    rosterRef.current?.update({
+      status,
+      batteryPct: battery.pct,
+      charging: battery.charging,
+    });
+  }, [battery.charging, battery.pct, started, status]);
 
   /* ----------------------------------------------------------------- cleanup */
   useEffect(() => {
-    const onUnload = () => {
-      void leaveCamera(code, cameraId);
-    };
+    const onUnload = () => rosterRef.current?.leave();
     window.addEventListener('pagehide', onUnload);
     return () => {
       window.removeEventListener('pagehide', onUnload);
       recorderRef.current?.stop();
       linkRef.current?.close();
       streamRef.current?.getTracks().forEach((t) => t.stop());
-      if (firebaseConfigured) void leaveCamera(code, cameraId);
+      rosterRef.current?.leave();
+      rosterRef.current = null;
+      if (supabaseConfigured) closeSignalingChannel(code);
     };
-  }, [cameraId, code]);
+  }, [code]);
 
   const runSelfTest = async () => {
     const link = linkRef.current;

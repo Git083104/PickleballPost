@@ -14,13 +14,21 @@ this works on the day.
 
 ---
 
+### 0. The day before: is the project awake? (1 min)
+
+**Free Supabase projects pause after a week of inactivity**, and a paused project looks exactly
+like a broken one. Open the Supabase dashboard; if it says paused, click **Restore** and wait a
+few minutes.
+
+Do this the day before, not at the venue.
+
 ### 1. Deployed URL loads on every device (3 min)
 
 Open the Vercel HTTPS URL on the laptop and both phones. All three should show the ReplayPost
-home screen with **no** orange "Firebase is not configured" banner.
+home screen with **no** orange "Supabase is not configured" banner.
 
 > **If the banner shows:** the environment variables are missing in Vercel. Settings →
-> Environment Variables, add all four, redeploy. Nothing else will work until this is clean.
+> Environment Variables, add both, redeploy. Nothing else will work until this is clean.
 >
 > **Do not use your laptop's `http://192.168.x.x:5173`** for this test. Phones refuse camera
 > access, Wake Lock and WebRTC over plain http.
@@ -34,8 +42,12 @@ On the laptop: set the court number, **Start as Referee**. Note the 4-character 
 On phone 1: **Join as Camera** → code → **Near baseline**. Allow the camera.
 On phone 2: same code → **Far baseline**. Allow the camera.
 
-**Pass:** both phones show a green **Recording** light. The laptop's Cameras panel reads **2/2**,
-each with a resolution, a codec, and the words **direct link open**.
+**Pass:** both phones show a green **Recording** light. The laptop's Cameras panel reads
+**Cameras (2)**, each with a resolution, a codec, and the words **direct link open**.
+
+> **If the roster stays empty** but the phones look fine, Realtime is not delivering. The usual
+> cause is the SQL migration not having been run, or only partly. Re-run
+> `supabase/migrations/0001_replaypost.sql` in the SQL Editor — it is safe to run twice.
 
 > **"Direct link not open"** on either phone is the failure that matters. Go to step 3 now.
 
@@ -123,10 +135,12 @@ Then tap **IN**, **OUT** or **UNCLEAR**, type a note, **Save ruling**.
 
 This is the step people skip. Do it.
 
-- **Lock phone 1's screen.** Within about 10 seconds the laptop's roster should show it
-  **Disconnected** in red, with how long since the last heartbeat.
-- **Unlock it.** It should return to **Recording** and **direct link open** on its own, without
-  anyone touching the laptop.
+- **Lock phone 1's screen.** Within a few seconds it should **disappear from the laptop's
+  roster entirely**. There is no heartbeat timer: the phone leaves the Realtime channel and
+  Presence reports it immediately.
+- **Unlock it.** It should reappear in the roster at **Recording** and **direct link open** on
+  its own, without anyone touching the laptop. The referee re-requests an offer when it sees the
+  camera rejoin, so the peer link rebuilds without manual intervention.
 - **Walk phone 2 out of Wi-Fi range** (or toggle its Wi-Fi off and on). Same thing: it should go
   red, then recover by itself.
 - While phone 1 is locked, tap **CHALLENGE** on the laptop. **Pass:** you get the one angle that
@@ -207,12 +221,14 @@ ball against a line.
 
 | Symptom | Where to look |
 | --- | --- |
-| "Firebase is not configured" | Vercel environment variables, then redeploy |
+| "Supabase is not configured" | Vercel environment variables, then redeploy |
 | Camera is in the roster, link not open | Venue Wi-Fi blocks device-to-device. Use the hotspot |
 | Permission denied on iPhone | Settings → Safari → Camera → Allow, then reload |
 | "The camera is busy" | Close the camera app and other browser tabs on that phone |
 | Screen keeps sleeping | iOS before 16.4: Settings → Display & Brightness → Auto-Lock → Never |
 | Clip arrived but will not play | Codec mismatch. Note the phone and browser version |
 | Angles out of step | Use the per-angle **sync** nudge; it is saved |
-| Upload / Both greyed out | `VITE_FIREBASE_STORAGE_BUCKET` is unset, or Storage is not enabled |
-| Upload fails with a permissions error | `npx firebase deploy --only storage` was not run |
+| Upload / Both greyed out | `VITE_SUPABASE_STORAGE=false` is set in the environment |
+| Upload fails with a permissions error | the SQL migration was not run, or only partly |
+| Roster stays empty, no errors | tables missing from the Realtime publication: re-run the migration |
+| Everything times out, unhelpful errors | the Supabase project is paused — see step 0 |
