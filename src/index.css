@@ -1,0 +1,78 @@
+@import 'tailwindcss';
+
+@theme {
+  --color-ink-950: #060a14;
+  --color-ink-900: #0b1220;
+  --color-ink-800: #141d31;
+  --color-ink-700: #1d2942;
+  --color-ink-600: #2b3a59;
+  --color-ink-400: #64748b;
+  --color-ink-200: #cbd5e1;
+
+  --color-lime-signal: #c8ff3d;
+  --color-amber-signal: #ffb224;
+  --color-red-signal: #ff4d4f;
+  --color-sky-signal: #38bdf8;
+}
+
+:root {
+  color-scheme: dark;
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--color-ink-950);
+  color: var(--color-ink-200);
+  font-family:
+    ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -webkit-text-size-adjust: 100%;
+  overscroll-behavior-y: none;
+}
+
+/* Tabular numbers everywhere a timer or duration is shown. */
+.tnum {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Kill the iOS tap highlight on the big touch targets. */
+button,
+[role='button'] {
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+
+/* The replay surfaces handle their own gestures. */
+.gesture-surface {
+  touch-action: none;
+}
+
+@keyframes pulse-ring {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in oklab, var(--pulse-color) 70%, transparent);
+  }
+  70% {
+    box-shadow: 0 0 0 18px color-mix(in oklab, var(--pulse-color) 0%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 0 color-mix(in oklab, var(--pulse-color) 0%, transparent);
+  }
+}
+
+.pulse-ring {
+  animation: pulse-ring 1.8s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pulse-ring {
+    animation: none;
+  }
+}

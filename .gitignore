@@ -1,0 +1,14 @@
+node_modules
+dist
+dist-ssr
+*.local
+.env
+.env.*
+!.env.example
+.firebaserc
+.firebase
+firebase-debug.log
+firestore-debug.log
+.gstack
+.DS_Store
+*.log
